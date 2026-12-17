@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WebRTC接続テスト（IoT体験アプリ）</title>
+<style>
+  body { font-family: -apple-system, "Hiragino Sans", sans-serif; margin: 16px; max-width: 720px; }
+  h1 { font-size: 1.3em; }
+  button { font-size: 1em; padding: 8px 14px; margin: 4px 4px 4px 0; }
+  textarea { width: 100%; height: 90px; font-family: monospace; font-size: 12px; }
+  section { border: 1px solid #ccc; border-radius: 8px; padding: 10px 12px; margin: 12px 0; }
+  #state { font-weight: bold; }
+  #remote { font-weight: bold; font-size: 1.3em; }
+  pre { background: #f4f4f4; padding: 8px; font-size: 12px; max-height: 260px; overflow: auto; white-space: pre-wrap; }
+  .note { color: #555; font-size: 0.9em; }
+</style>
+</head>
+<body>
+<h1>WebRTC接続テスト（IoT体験アプリ）</h1>
+<p class="note">2台で同じページを開き、片方が「親」、もう片方が「子」を押します。接続情報はメールやAirDropなどでコピーして渡してください。外部のサーバーは使いません（同じWi-Fi内のみ）。</p>
+
+<label><input type="checkbox" id="useMic"> マイクを使ってから接続する（AI-1とつないでいる状態の再現）</label>
+
+<div id="roleBox">
+  <button id="btnParent">親（つなぎを始める）</button>
+  <button id="btnChild">子（つなぎに参加する）</button>
+</div>
+
+<section id="parentBox" hidden>
+  <p>1. 下の接続情報を子に渡す</p>
+  <textarea id="offerOut" readonly></textarea>
+  <button id="copyOffer">コピー</button>
+  <p>4. 子から受け取った返事を貼り付けて「接続」</p>
+  <textarea id="answerIn"></textarea>
+  <button id="applyAnswer">接続</button>
+</section>
+
+<section id="childBox" hidden>
+  <p>2. 親の接続情報を貼り付けて「返事を作る」</p>
+  <textarea id="offerIn"></textarea>
+  <button id="makeAnswer">返事を作る</button>
+  <p>3. 下の返事を親に渡す</p>
+  <textarea id="answerOut" readonly></textarea>
+  <button id="copyAnswer">コピー</button>
+</section>
+
+<section>
+  <div>状態: <span id="state">未接続</span></div>
+  <div>自分のエアコン: <span id="mine">OFF</span>
+    <button id="toggle" disabled>ON/OFFを切り替えて送る</button></div>
+  <div>相手のエアコン: <span id="remote">-</span></div>
+  <p class="note">接続候補に「.local」しかないときは、IPアドレスが伏せられています。数字のIPアドレスが出ているかを記録してください。</p>
+  <pre id="log"></pre>
+</section>
+
+<script>
+const $ = id => document.getElementById(id);
+let pc = null, dc = null, myState = false, micStream = null;
+
+function log(msg) {
+  $('log').textContent = new Date().toLocaleTimeString() + ' ' + msg + '\n' + $('log').textContent;
+}
+function setState(s) { $('state').textContent = s; log('状態: ' + s); }
+
+// 接続情報を1行の文字列にする（あとでQRコード用に短くする）
+const encode = d => btoa(unescape(encodeURIComponent(JSON.stringify(d))));
+const decode = s => JSON.parse(decodeURIComponent(escape(atob(s.trim()))));
+
+async function prepareMic() {
+  if (!$('useMic').checked || micStream) return;
+  try {
+    micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    log('マイクを使用中');
+  } catch (e) {
+    log('マイクを使えませんでした: ' + e.name);
+  }
+}
+
+function newPeer() {
+  pc = new RTCPeerConnection({ iceServers: [] }); // 外部サーバーなし
+  pc.onicecandidate = e => { if (e.candidate && e.candidate.candidate) log('接続候補: ' + e.candidate.candidate); };
+  pc.oniceconnectionstatechange = () => log('ICE: ' + pc.iceConnectionState);
+  pc.onconnectionstatechange = () => {
+    if (pc.connectionState === 'failed') setState('つながりませんでした（端末同士の通信が止められている可能性）');
+  };
+}
+
+function waitIceComplete(timeoutMs = 4000) {
+  return new Promise(resolve => {
+    if (pc.iceGatheringState === 'complete') return resolve();
+    const timer = setTimeout(resolve, timeoutMs);
+    pc.addEventListener('icegatheringstatechange', () => {
+      if (pc.iceGatheringState === 'complete') { clearTimeout(timer); resolve(); }
+    });
+  });
+}
+
+function setupChannel(ch) {
+  dc = ch;
+  dc.onopen = () => { setState('つながりました'); $('toggle').disabled = false; };
+  dc.onclose = () => { setState('切れました'); $('toggle').disabled = true; };
+  dc.onmessage = e => {
+    log('受信: ' + e.data);
+    try {
+      const m = JSON.parse(e.data);
+      if (m.device === 'エアコン') $('remote').textContent = m.state ? 'ON' : 'OFF';
+    } catch (err) { /* 形式が違うデータは表示だけ */ }
+  };
+}
+
+async function copyText(ta) {
+  try { await navigator.clipboard.writeText(ta.value); log('コピーしました'); }
+  catch (e) { ta.select(); document.execCommand('copy'); log('コピーしました（選択）'); }
+}
+
+$('btnParent').onclick = async () => {
+  $('roleBox').hidden = true; $('parentBox').hidden = false;
+  await prepareMic();
+  newPeer();
+  setupChannel(pc.createDataChannel('iot'));
+  await pc.setLocalDescription(await pc.createOffer());
+  setState('接続情報を準備中');
+  await waitIceComplete();
+  $('offerOut').value = encode(pc.localDescription);
+  setState('接続情報ができました（' + $('offerOut').value.length + '文字）');
+};
+
+$('applyAnswer').onclick = async () => {
+  try {
+    await pc.setRemoteDescription(decode($('answerIn').value));
+    setState('接続中');
+  } catch (e) { log('返事を読み込めませんでした: ' + e.message); }
+};
+
+$('btnChild').onclick = async () => {
+  $('roleBox').hidden = true; $('childBox').hidden = false;
+  await prepareMic();
+  newPeer();
+  pc.ondatachannel = e => setupChannel(e.channel);
+};
+
+$('makeAnswer').onclick = async () => {
+  try {
+    await pc.setRemoteDescription(decode($('offerIn').value));
+    await pc.setLocalDescription(await pc.createAnswer());
+    setState('返事を準備中');
+    await waitIceComplete();
+    $('answerOut').value = encode(pc.localDescription);
+    setState('返事ができました（' + $('answerOut').value.length + '文字）');
+  } catch (e) { log('接続情報を読み込めませんでした: ' + e.message); }
+};
+
+$('copyOffer').onclick = () => copyText($('offerOut'));
+$('copyAnswer').onclick = () => copyText($('answerOut'));
+
+$('toggle').onclick = () => {
+  myState = !myState;
+  $('mine').textContent = myState ? 'ON' : 'OFF';
+  const msg = JSON.stringify({ device: 'エアコン', state: myState, t: Date.now() });
+  dc.send(msg);
+  log('送信: ' + msg);
+};
+</script>
+</body>
+</html>
