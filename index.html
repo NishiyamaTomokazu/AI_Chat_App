@@ -7,6 +7,7 @@
 <style>
   body { font-family: -apple-system, "Hiragino Sans", sans-serif; margin: 16px; max-width: 720px; }
   h1 { font-size: 1.3em; }
+  h2 { font-size: 1.05em; margin: 0 0 6px; }
   button { font-size: 1.05em; padding: 10px 16px; margin: 4px 4px 4px 0; }
   textarea { width: 100%; height: 70px; font-family: monospace; font-size: 12px; }
   section { border: 1px solid #ccc; border-radius: 8px; padding: 10px 12px; margin: 12px 0; }
@@ -14,84 +15,205 @@
   .qrbox { text-align: center; }
   canvas.qr { width: min(80vw, 360px); height: auto; image-rendering: pixelated; border: 1px solid #ddd; }
   video { width: min(80vw, 360px); background: #000; border-radius: 6px; }
-  #state { font-weight: bold; }
-  #remote { font-weight: bold; font-size: 1.3em; }
+  #state, #mcuState { font-weight: bold; }
   pre { background: #f4f4f4; padding: 8px; font-size: 12px; max-height: 240px; overflow: auto; white-space: pre-wrap; }
   .note { color: #555; font-size: 0.9em; }
+
+  /* LEDボタン */
+  .ledGrid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 8px 0; }
+  .ledBtn { margin: 0; padding: 14px 4px; font-weight: bold; border-radius: 10px;
+            border: 2px solid rgba(0,0,0,.25); color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,.5); }
+  .ledBtn.light { color: #222; text-shadow: none; }
+  .ledBtn:disabled { opacity: .35; }
+  .lamps { display: flex; gap: 24px; justify-content: center; margin: 8px 0; }
+  .lampBox { text-align: center; font-size: .9em; }
+  .lamp { width: 56px; height: 56px; border-radius: 50%; margin: 4px auto; border: 2px solid #999; background: #333; }
+  #ledMsg { min-height: 1.4em; }
 </style>
 </head>
 <body>
 <h1>WebRTC接続テスト（IoT体験アプリ）</h1>
-<p class="note">2台で同じページを開きます。片方が「接続」を押してQRコードを出し、もう片方が「QRコードを読み取って参加」で読み取ります。返事のQRコードも同じように読み取ると、つながります。外部のサーバーは使いません（同じWi-Fi内のみ）。</p>
 
-<label><input type="checkbox" id="useMic"> マイクを使ってから接続する（AI-1とつないでいる状態の再現）</label><br>
-<label><input type="checkbox" id="fullInfo"> 接続情報を短くしない（つながらないときの確認用）</label>
-
-<div id="roleBox">
-  <button id="btnConnect">接続</button>
-  <button id="btnJoin">QRコードを読み取って参加</button>
-</div>
-
-<!-- 接続する側（親） -->
-<section id="parentBox" hidden>
-  <div class="step">1. このQRコードを相手のiPadで読み取ってもらう</div>
-  <div class="qrbox"><canvas id="offerQr" class="qr"></canvas></div>
-  <div class="step">2. 相手の画面に出た返事のQRコードを読み取る</div>
-  <button id="scanAnswer">返事のQRコードを読み取る</button>
-  <details><summary>QRコードが使えないとき（文字で渡す）</summary>
-    <p>この接続情報をコピーして相手に渡す</p>
-    <textarea id="offerOut" readonly></textarea>
-    <button id="copyOffer">コピー</button>
-    <p>相手から受け取った返事を貼り付ける</p>
-    <textarea id="answerIn"></textarea>
-    <button id="applyAnswerText">貼り付けた返事で接続</button>
-  </details>
-</section>
-
-<!-- 参加する側（子） -->
-<section id="childBox" hidden>
-  <div class="step">1. 相手のQRコードを読み取る</div>
-  <p class="note" id="childHint">カメラを相手のQRコードに向けてください。</p>
-  <div class="step">2. この返事のQRコードを相手に読み取ってもらう</div>
-  <div class="qrbox"><canvas id="answerQr" class="qr"></canvas></div>
-  <details><summary>QRコードが使えないとき（文字で渡す）</summary>
-    <p>相手の接続情報を貼り付ける</p>
-    <textarea id="offerIn"></textarea>
-    <button id="applyOfferText">貼り付けた情報で返事を作る</button>
-    <p>この返事をコピーして相手に渡す</p>
-    <textarea id="answerOut" readonly></textarea>
-    <button id="copyAnswer">コピー</button>
-  </details>
-</section>
-
-<!-- カメラ -->
-<section id="cameraBox" hidden>
-  <div class="qrbox">
-    <video id="video" playsinline muted></video><br>
-    <button id="switchCam">カメラを切り替える</button>
-    <button id="stopCam">読み取りをやめる</button>
-  </div>
-</section>
-
+<!-- マイコン -->
 <section>
+  <h2>1. マイコン（AI-1）とつなぐ</h2>
+  <button id="btnMcu">マイコンに接続</button>
+  <div>状態: <span id="mcuState">未接続</span></div>
+  <p class="note">先にマイコンとつないでから、下の「接続」をしてください。</p>
+</section>
+
+<!-- 相手とつなぐ -->
+<section>
+  <h2>2. 相手のiPadとつなぐ</h2>
+  <p class="note">2台で同じページを開きます。片方が「接続」を押してQRコードを出し、もう片方が「QRコードを読み取って参加」で読み取ります。返事のQRコードも同じように読み取ると、つながります。外部のサーバーは使いません（同じWi-Fi内のみ）。</p>
+  <div id="roleBox">
+    <button id="btnConnect">接続</button>
+    <button id="btnJoin">QRコードを読み取って参加</button>
+  </div>
+
+  <!-- 接続する側（親） -->
+  <div id="parentBox" hidden>
+    <div class="step">1. このQRコードを相手のiPadで読み取ってもらう</div>
+    <div class="qrbox"><canvas id="offerQr" class="qr"></canvas></div>
+    <div class="step">2. 相手の画面に出た返事のQRコードを読み取る</div>
+    <button id="scanAnswer">返事のQRコードを読み取る</button>
+    <details><summary>QRコードが使えないとき（文字で渡す）</summary>
+      <p>この接続情報をコピーして相手に渡す</p>
+      <textarea id="offerOut" readonly></textarea>
+      <button id="copyOffer">コピー</button>
+      <p>相手から受け取った返事を貼り付ける</p>
+      <textarea id="answerIn"></textarea>
+      <button id="applyAnswerText">貼り付けた返事で接続</button>
+    </details>
+  </div>
+
+  <!-- 参加する側（子） -->
+  <div id="childBox" hidden>
+    <div class="step">1. 相手のQRコードを読み取る</div>
+    <p class="note" id="childHint">カメラを相手のQRコードに向けてください。</p>
+    <div class="step">2. この返事のQRコードを相手に読み取ってもらう</div>
+    <div class="qrbox"><canvas id="answerQr" class="qr"></canvas></div>
+    <details><summary>QRコードが使えないとき（文字で渡す）</summary>
+      <p>相手の接続情報を貼り付ける</p>
+      <textarea id="offerIn"></textarea>
+      <button id="applyOfferText">貼り付けた情報で返事を作る</button>
+      <p>この返事をコピーして相手に渡す</p>
+      <textarea id="answerOut" readonly></textarea>
+      <button id="copyAnswer">コピー</button>
+    </details>
+  </div>
+
+  <!-- カメラ -->
+  <div id="cameraBox" hidden>
+    <div class="qrbox">
+      <video id="video" playsinline muted></video><br>
+      <button id="switchCam">カメラを切り替える</button>
+      <button id="stopCam">読み取りをやめる</button>
+    </div>
+  </div>
+
   <div>状態: <span id="state">未接続</span></div>
-  <div>自分のエアコン: <span id="mine">OFF</span>
-    <button id="toggle" disabled>ON/OFFを切り替えて送る</button></div>
-  <div>相手のエアコン: <span id="remote">-</span></div>
+</section>
+
+<!-- LED -->
+<section>
+  <h2>3. 相手のLEDを光らせる</h2>
+  <div class="ledGrid" id="ledGrid"></div>
+  <div class="lamps">
+    <div class="lampBox">送った色<div class="lamp" id="sentLamp"></div><span id="sentName">-</span></div>
+    <div class="lampBox">受け取った色<div class="lamp" id="recvLamp"></div><span id="recvName">-</span></div>
+  </div>
+  <div class="note" id="ledMsg"></div>
+</section>
+
+<details>
+  <summary>つながらないときの確認用</summary>
+  <label><input type="checkbox" id="fullInfo"> 接続情報を短くしない</label>
   <p class="note">接続候補に数字のIPアドレスが出ているか、「.local」だけかを記録してください。</p>
   <pre id="log"></pre>
-</section>
+</details>
 
 <script src="lib/qrcode.js"></script>
 <script src="lib/jsQR.js"></script>
-<script>
+<script type="module">
+import { comm } from './js/comm/comm.js';
+
 const $ = id => document.getElementById(id);
-let pc = null, dc = null, myState = false, micStream = null;
+let pc = null, dc = null;
 
 function log(msg) {
   $('log').textContent = new Date().toLocaleTimeString() + ' ' + msg + '\n' + $('log').textContent;
 }
 function setState(s) { $('state').textContent = s; log('状態: ' + s); }
+
+/* ---------- マイコン（comm: iPad は FSK、Windows・ChromeOS は HID） ---------- */
+function showMcuState() {
+  const how = comm.mode === 'hid' ? 'USB' : '音声';
+  $('mcuState').textContent = comm.connected ? `つながっています（${how}）` : `未接続（${how}でつなぎます）`;
+  $('btnMcu').disabled = comm.connected;
+}
+showMcuState();
+comm.addEventListener('status', showMcuState);
+
+$('btnMcu').onclick = async () => {
+  $('btnMcu').disabled = true;
+  const ok = await comm.connect();   // クリックの中で呼ぶ（マイク許可・USBの選択画面）
+  if (ok) {
+    log('マイコンに接続（' + comm.mode + '）');
+    await comm.sendHello();
+  } else {
+    log('マイコンに接続できませんでした: ' + (comm.lastError ? comm.lastError.message : ''));
+  }
+  showMcuState();
+};
+
+/* ---------- LED ---------- */
+// 送る数字（赤1 + 緑2 + 青4 の足し算、消灯は 0）
+const COLORS = [
+  { name: '赤',   value: 1, css: '#e53935' },
+  { name: '緑',   value: 2, css: '#43a047' },
+  { name: '青',   value: 4, css: '#1e88e5' },
+  { name: '黄色', value: 3, css: '#fdd835', light: true },
+  { name: '紫',   value: 5, css: '#8e24aa' },
+  { name: '水色', value: 6, css: '#4fc3f7', light: true },
+  { name: '白',   value: 7, css: '#ffffff', light: true },
+  { name: '消灯', value: 0, css: '#333333' },
+];
+const colorOf = v => COLORS.find(c => c.value === v);
+
+const ACK_TIMEOUT_MS = 5000;   // 相手から返事が来ないときに、ボタンを戻すまでの時間
+let waitingId = null, waitTimer = null;
+
+COLORS.forEach(c => {
+  const b = document.createElement('button');
+  b.className = 'ledBtn' + (c.light ? ' light' : '');
+  b.style.background = c.css;
+  b.textContent = c.name;
+  b.disabled = true;
+  b.onclick = () => sendColor(c);
+  $('ledGrid').appendChild(b);
+});
+function setLedButtons(enabled) {
+  document.querySelectorAll('.ledBtn').forEach(b => b.disabled = !enabled);
+}
+function showLamp(lampId, nameId, c) {
+  $(lampId).style.background = c.css;
+  $(nameId).textContent = c.name + '（' + c.value + '）';
+}
+
+// 押した側: 相手に数字を送り、返事が来るまでボタンを押せなくする
+function sendColor(c) {
+  if (!dc || dc.readyState !== 'open' || waitingId) return;
+  waitingId = Date.now();
+  setLedButtons(false);
+  showLamp('sentLamp', 'sentName', c);
+  $('ledMsg').textContent = c.name + 'を送っています…';
+  const msg = JSON.stringify({ type: 'led', value: c.value, id: waitingId });
+  dc.send(msg);
+  log('送信: ' + msg);
+  waitTimer = setTimeout(() => finishWaiting('相手から返事がありませんでした'), ACK_TIMEOUT_MS);
+}
+function finishWaiting(text) {
+  clearTimeout(waitTimer);
+  waitingId = null;
+  $('ledMsg').textContent = text;
+  setLedButtons(dc && dc.readyState === 'open');
+}
+
+// 受け取った側: マイコンに [248, 240, 数字] を送り、終わったら返事をする
+async function receiveColor(m) {
+  const c = colorOf(m.value);
+  if (!c) return;
+  showLamp('recvLamp', 'recvName', c);
+  let ok = false;
+  if (comm.connected) {
+    ok = (await comm.sendLed(c.value)) !== false;
+    log('マイコンへ送信: [248, 240, ' + c.value + ']');
+  } else {
+    log('マイコンにつながっていないので送れませんでした');
+  }
+  if (dc && dc.readyState === 'open') dc.send(JSON.stringify({ type: 'ledDone', id: m.id, ok }));
+}
 
 /* ---------- 接続情報を短くする／元に戻す ---------- */
 // 短い形: W2|o か a|ufrag|pwd|指紋(base64)|setup|候補1,候補2...（候補は「IP ポート」）
@@ -169,7 +291,7 @@ async function decodeDesc(text) {
     const [, t, b64] = text.split('|');
     return { type: t === 'o' ? 'offer' : 'answer', sdp: await inflateB64(b64) };
   }
-  throw new Error('このテストの接続情報ではありません');
+  throw new Error('このアプリの接続情報ではありません');
 }
 
 /* ---------- QRコードの表示 ---------- */
@@ -237,11 +359,6 @@ $('stopCam').onclick = () => {
 };
 
 /* ---------- WebRTC ---------- */
-async function prepareMic() {
-  if (!$('useMic').checked || micStream) return;
-  try { micStream = await navigator.mediaDevices.getUserMedia({ audio: true }); log('マイクを使用中'); }
-  catch (e) { log('マイクを使えませんでした: ' + e.name); }
-}
 function newPeer() {
   pc = new RTCPeerConnection({ iceServers: [] }); // 外部サーバーなし
   pc.onicecandidate = e => { if (e.candidate && e.candidate.candidate) log('接続候補: ' + e.candidate.candidate); };
@@ -261,14 +378,20 @@ function waitIceComplete(timeoutMs = 4000) {
 }
 function setupChannel(ch) {
   dc = ch;
-  dc.onopen = () => { setState('つながりました'); $('toggle').disabled = false; };
-  dc.onclose = () => { setState('切れました'); $('toggle').disabled = true; };
+  dc.onopen = () => { setState('つながりました'); setLedButtons(!waitingId); };
+  dc.onclose = () => {
+    setState('切れました');
+    if (waitingId) finishWaiting('相手との接続が切れました');
+    setLedButtons(false);
+  };
   dc.onmessage = e => {
     log('受信: ' + e.data);
-    try {
-      const m = JSON.parse(e.data);
-      if (m.device === 'エアコン') $('remote').textContent = m.state ? 'ON' : 'OFF';
-    } catch (err) { /* 形式が違うデータは表示だけ */ }
+    let m;
+    try { m = JSON.parse(e.data); } catch (err) { return; } // 形式が違うデータは表示だけ
+    if (m.type === 'led') receiveColor(m);
+    else if (m.type === 'ledDone' && m.id === waitingId) {
+      finishWaiting(m.ok ? '相手のLEDに送りました' : '相手がマイコンにつながっていません');
+    }
   };
 }
 async function copyText(ta) {
@@ -279,7 +402,6 @@ async function copyText(ta) {
 // 親: 接続ボタン → QRコードを表示
 $('btnConnect').onclick = async () => {
   $('roleBox').hidden = true; $('parentBox').hidden = false;
-  await prepareMic();
   newPeer();
   setupChannel(pc.createDataChannel('iot'));
   await pc.setLocalDescription(await pc.createOffer());
@@ -297,7 +419,7 @@ async function applyAnswer(text) {
 $('scanAnswer').onclick = async () => {
   const text = await scanQr();
   if (!text) return;
-  if (!text.split('|')[1] || text.split('|')[1] !== 'a') { log('返事ではないQRコードです。相手の返事のQRコードを読み取ってください'); return; }
+  if (text.split('|')[1] !== 'a') { log('返事ではないQRコードです。相手の返事のQRコードを読み取ってください'); return; }
   await applyAnswer(text);
 };
 $('applyAnswerText').onclick = () => applyAnswer($('answerIn').value);
@@ -320,7 +442,6 @@ async function makeAnswer(text) {
 }
 $('btnJoin').onclick = async () => {
   $('roleBox').hidden = true; $('childBox').hidden = false;
-  await prepareMic();
   newPeer();
   pc.ondatachannel = e => setupChannel(e.channel);
   const text = await scanQr();
@@ -329,14 +450,6 @@ $('btnJoin').onclick = async () => {
 $('applyOfferText').onclick = () => makeAnswer($('offerIn').value);
 $('copyOffer').onclick = () => copyText($('offerOut'));
 $('copyAnswer').onclick = () => copyText($('answerOut'));
-
-$('toggle').onclick = () => {
-  myState = !myState;
-  $('mine').textContent = myState ? 'ON' : 'OFF';
-  const msg = JSON.stringify({ device: 'エアコン', state: myState, t: Date.now() });
-  dc.send(msg);
-  log('送信: ' + msg);
-};
 </script>
 </body>
 </html>
