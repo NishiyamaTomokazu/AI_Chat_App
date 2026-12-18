@@ -27,40 +27,26 @@
 <!-- みんなとつなぐ -->
 <section>
   <h2>3. みんなとつなぐ</h2>
-  <p class="note">1台が「親になる」を押してQRコードを出し、ほかの人は「QRコードを読み取って参加」で読み取ります。返事のQRコードを親が読み取ると、つながります。親は1人ずつつなぎ、つながったら「もう1人つなぐ」で次の人をつなぎます。外部のサーバーは使いません（同じWi-Fi内のみ）。</p>
+  <p class="note">1台が「親になる」を押すと、QRコードとカメラの画面が出ます。ほかの人は「QRコードを読み取って参加」で親のQRコードを読み取り、出てきた返事のQRコードを親のiPadのカメラに見せます。1人ずつ順番につなぎます。外部のサーバーは使いません（同じWi-Fi内のみ）。</p>
   <div id="roleBox">
     <button id="btnConnect">親になる</button>
     <button id="btnJoin">QRコードを読み取って参加</button>
   </div>
 
-  <!-- 親 -->
+  <!-- 親（QRコードはモーダルウィンドウに出す） -->
   <div id="parentBox" hidden>
-    <div id="offerArea">
-      <div class="step">1. このQRコードを参加する人のiPadで読み取ってもらう</div>
-      <div class="qrbox"><canvas id="offerQr" class="qr"></canvas></div>
-      <div class="step">2. 相手の画面に出た返事のQRコードを読み取る</div>
-      <button id="scanAnswer">返事のQRコードを読み取る</button>
-      <details><summary>QRコードが使えないとき（文字で渡す）</summary>
-        <p>この接続情報をコピーして相手に渡す</p>
-        <textarea id="offerOut" readonly></textarea>
-        <button id="copyOffer">コピー</button>
-        <p>相手から受け取った返事を貼り付ける</p>
-        <textarea id="answerIn"></textarea>
-        <button id="applyAnswerText">貼り付けた返事で接続</button>
-      </details>
-    </div>
-    <div id="addBox" hidden>
-      <button id="btnAdd">もう1人つなぐ</button>
-      <span class="note" id="addNote"></span>
-    </div>
+    <button id="btnAdd">もう1人つなぐ</button>
+    <span class="note" id="addNote"></span>
   </div>
 
   <!-- 参加する人（子） -->
   <div id="childBox" hidden>
-    <div class="step">1. 親のQRコードを読み取る</div>
-    <p class="note" id="childHint">カメラを親のQRコードに向けてください。</p>
-    <div class="step">2. この返事のQRコードを親に読み取ってもらう</div>
-    <div class="qrbox"><canvas id="answerQr" class="qr"></canvas></div>
+    <p class="hint" id="childHint">親のiPadに出ている①のQRコードに、カメラを向けてください。</p>
+    <button id="btnRescan">もう一度読み取る</button>
+    <div id="answerArea" hidden>
+      <div class="step">② この返事のQRコードを、親のiPadの画面の上にあるカメラに見せる</div>
+      <div class="qrbox"><canvas id="answerQr" class="qr big"></canvas></div>
+    </div>
     <details><summary>QRコードが使えないとき（文字で渡す）</summary>
       <p>親の接続情報を貼り付ける</p>
       <textarea id="offerIn"></textarea>
@@ -105,6 +91,35 @@
     <button id="chatSend" disabled>送信</button>
   </form>
 </section>
+
+<!-- 親: 参加する人をつなぐモーダルウィンドウ -->
+<div id="hubModal" class="modal" hidden>
+  <div class="modalBox">
+    <h2>参加する人をつないでいます</h2>
+    <p class="hint" id="hubMsg"></p>
+    <div class="hubCols" id="hubQrArea">
+      <div>
+        <div class="step">① このQRコードを読み取る</div>
+        <canvas id="offerQr" class="qr"></canvas>
+      </div>
+      <div>
+        <div class="step">② 返事のQRコードを、このカメラに見せる</div>
+        <video id="hubVideo" playsinline muted></video><br>
+        <button id="hubSwitchCam">カメラを切り替える</button>
+      </div>
+    </div>
+    <div>つながった人: <span id="hubJoined">まだいません</span></div>
+    <details><summary>QRコードが使えないとき（文字で渡す）</summary>
+      <p>この接続情報をコピーして相手に渡す</p>
+      <textarea id="offerOut" readonly></textarea>
+      <button id="copyOffer">コピー</button>
+      <p>相手から受け取った返事を貼り付ける</p>
+      <textarea id="answerIn"></textarea>
+      <button id="applyAnswerText">貼り付けた返事で接続</button>
+    </details>
+    <button id="hubDone" class="primary">つなぐのを終わる</button>
+  </div>
+</div>
 
 <details>
   <summary>つながらないときの確認用</summary>

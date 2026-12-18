@@ -327,13 +327,21 @@ async function inflateB64(b64) {
   return new TextDecoder().decode(await new Response(ds.readable).arrayBuffer());
 }
 
-async function encodeDesc(desc) {
+// tag: 返事の最後に、どの接続情報への返事かを付ける（親の ice-ufrag）。親は古い返事を読んでも無視できる
+async function encodeDesc(desc, tag) {
+  const end = tag ? '|' + tag : '';
   if (!$('fullInfo').checked) {
     const c = compactSdp(desc);
-    if (c) return c;
+    if (c) return c + end;
     log('短い形にできないので、そのまま送ります');
   }
-  return 'W1|' + (desc.type === 'offer' ? 'o' : 'a') + '|' + await deflateB64(desc.sdp);
+  return 'W1|' + (desc.type === 'offer' ? 'o' : 'a') + '|' + await deflateB64(desc.sdp) + end;
+}
+const ufragOf = sdp => ((sdp.split(/\r?\n/).find(l => l.startsWith('a=ice-ufrag:')) || '').slice(12));
+// 返事の文字列から、付けた tag を取り出す（W2 は8番目、W1 は4番目）
+function tagOf(text) {
+  const p = text.trim().split('|');
+  return (p[0] === 'W2' ? p[7] : p[3]) || '';
 }
 async function decodeDesc(text) {
   text = text.trim();
@@ -360,52 +368,74 @@ function drawQr(canvas, text) {
 }
 
 /* ---------- カメラでQRコードを読み取る ---------- */
-let camStream = null, facing = 'environment', scanResolve = null, scanTimer = null;
-const scanCanvas = document.createElement('canvas');
+// video 要素ごとに1つ作る。onText(文字列) が true を返すと読み取りをやめる
+function makeScanner(video) {
+  let stream = null, timer = null, facing = 'environment', onText = null;
+  const canvas = document.createElement('canvas');
 
-async function startCamera() {
-  stopCameraStream();
-  camStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: facing }, audio: false });
-  const v = $('video'); v.srcObject = camStream; await v.play();
-}
-function stopCameraStream() {
-  if (camStream) camStream.getTracks().forEach(t => t.stop());
-  camStream = null;
-  if (scanTimer) cancelAnimationFrame(scanTimer);
-  scanTimer = null;
-}
-function scanLoop() {
-  const v = $('video');
-  if (v.readyState >= 2 && v.videoWidth) {
-    const scale = Math.min(1, 800 / v.videoWidth);
-    scanCanvas.width = Math.round(v.videoWidth * scale);
-    scanCanvas.height = Math.round(v.videoHeight * scale);
-    const ctx = scanCanvas.getContext('2d', { willReadFrequently: true });
-    ctx.drawImage(v, 0, 0, scanCanvas.width, scanCanvas.height);
-    const img = ctx.getImageData(0, 0, scanCanvas.width, scanCanvas.height);
-    const found = jsQR(img.data, img.width, img.height, { inversionAttempts: 'dontInvert' });
-    if (found && found.data.startsWith('W')) {
-      stopCameraStream(); $('cameraBox').hidden = true;
-      const r = scanResolve; scanResolve = null; r && r(found.data);
-      return;
+  function loop() {
+    if (video.readyState >= 2 && video.videoWidth) {
+      const scale = Math.min(1, 800 / video.videoWidth);
+      canvas.width = Math.round(video.videoWidth * scale);
+      canvas.height = Math.round(video.videoHeight * scale);
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      const found = jsQR(img.data, img.width, img.height, { inversionAttempts: 'dontInvert' });
+      if (found && found.data.startsWith('W') && onText && onText(found.data) === true) { stop(); return; }
     }
+    timer = setTimeout(loop, 120);   // 1秒に8回くらい読む（iPad の負担を減らす）
   }
-  scanTimer = requestAnimationFrame(scanLoop);
+  async function open() {
+    if (stream) stream.getTracks().forEach(t => t.stop());
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: facing }, audio: false });
+    video.srcObject = stream;
+    video.classList.toggle('mirror', facing === 'user');   // インカメラは鏡のように見せる
+    await video.play();
+  }
+  async function start(face, cb) {
+    stop();
+    facing = face; onText = cb;
+    await open();
+    loop();
+  }
+  function stop() {
+    clearTimeout(timer); timer = null;
+    if (stream) stream.getTracks().forEach(t => t.stop());
+    stream = null;
+  }
+  async function switchCam() {
+    if (!stream) return;
+    facing = facing === 'environment' ? 'user' : 'environment';
+    try { await open(); } catch (e) { log('カメラを切り替えられませんでした: ' + e.name); }
+  }
+  return { start, stop, switchCam, get running() { return !!stream; } };
 }
+
+// 子: 背面カメラで親のQRコードを1回読み取る
+const childScanner = makeScanner($('video'));
+let scanResolve = null;
 async function scanQr() {
   $('cameraBox').hidden = false;
-  try { await startCamera(); }
-  catch (e) { log('カメラを使えませんでした: ' + e.name); $('cameraBox').hidden = true; return null; }
   log('QRコードを読み取り中');
-  return new Promise(resolve => { scanResolve = resolve; scanLoop(); });
+  return new Promise(async resolve => {
+    scanResolve = resolve;
+    try {
+      await childScanner.start('environment', text => {
+        $('cameraBox').hidden = true;
+        const r = scanResolve; scanResolve = null; r && r(text);
+        return true;
+      });
+    } catch (e) {
+      log('カメラを使えませんでした: ' + e.name);
+      $('cameraBox').hidden = true;
+      scanResolve = null; resolve(null);
+    }
+  });
 }
-$('switchCam').onclick = async () => {
-  facing = facing === 'environment' ? 'user' : 'environment';
-  if (scanTimer) cancelAnimationFrame(scanTimer);
-  try { await startCamera(); scanLoop(); } catch (e) { log('カメラを切り替えられませんでした: ' + e.name); }
-};
+$('switchCam').onclick = () => childScanner.switchCam();
 $('stopCam').onclick = () => {
-  stopCameraStream(); $('cameraBox').hidden = true;
+  childScanner.stop(); $('cameraBox').hidden = true;
   const r = scanResolve; scanResolve = null; r && r(null);
 };
 
@@ -437,39 +467,120 @@ async function copyText(ta) {
 }
 
 /* ----- 親 ----- */
-$('btnConnect').onclick = async () => {
+// 「親になる」を押すと、モーダルウィンドウに親のQRコードとインカメラを出す。
+// 返事のQRコードをインカメラに見せてもらうと自動でつながり、次の人のQRコードに切り替わる。
+const CONNECT_TIMEOUT_MS = 10000;   // 返事を読んでから、つながるまで待つ時間
+const hubScanner = makeScanner($('hubVideo'));
+
+$('btnConnect').onclick = () => {
   if (!takeName()) return;
   role = 'hub';
   $('roleBox').hidden = true; $('parentBox').hidden = false;
   setMembers([{ id: myId, name: myName, hub: true }]);
-  await startOffer();
+  openHubModal();
 };
-$('btnAdd').onclick = () => startOffer();
+$('btnAdd').onclick = () => openHubModal();
+$('hubDone').onclick = () => closeHubModal();
+$('hubSwitchCam').onclick = () => hubScanner.switchCam();
+
+function openHubModal() {
+  $('hubModal').hidden = false;
+  document.body.classList.add('modalOpen');
+  showHubJoined();
+  startOffer();
+}
+function closeHubModal() {
+  $('hubModal').hidden = true;
+  document.body.classList.remove('modalOpen');
+  hubScanner.stop();
+  dropPending();
+  refreshUI();
+}
+const hubModalOpen = () => !$('hubModal').hidden;
+function hubMsg(text) { $('hubMsg').textContent = text; }
+function showHubJoined() {
+  const names = [...children.values()].map(c => c.name);
+  $('hubJoined').textContent = names.length ? names.join('、') + '（' + names.length + '人）' : 'まだいません';
+}
+function dropPending() {
+  if (!pending) return;
+  clearTimeout(pending.timer);
+  pending.pc.close();
+  pending = null;
+}
 
 // 次の1人のための接続を作り、QRコードを出す
 async function startOffer() {
-  if (children.size >= MAX_CHILDREN) return;
-  if (pending) { pending.pc.close(); pending = null; }
-  $('addBox').hidden = true; $('offerArea').hidden = false;
+  dropPending();
   $('offerOut').value = ''; $('answerIn').value = '';
+  if (children.size >= MAX_CHILDREN) {
+    $('hubQrArea').hidden = true;
+    hubScanner.stop();
+    hubMsg('これ以上はつなげません（' + MAX_CHILDREN + '人まで）。「つなぐのを終わる」を押してください。');
+    return;
+  }
+  $('hubQrArea').hidden = false;
+  if (!hubScanner.running) {
+    try { await hubScanner.start('user', onHubScan); }
+    catch (e) { log('カメラを使えませんでした: ' + e.name); hubMsg('カメラを使えません。下の「QRコードが使えないとき」で文字を使ってつないでください。'); }
+  }
   const pc = newPeer();
   const dc = pc.createDataChannel('iot');
-  pending = { pc, dc };
+  const p = { pc, dc, key: '', applied: false, timer: null };
+  pending = p;
   setupHubChannel(pc, dc);
+  $('offerQr').style.visibility = 'hidden';
+  hubMsg('QRコードを準備しています…');
   await pc.setLocalDescription(await pc.createOffer());
-  setState('接続情報を準備中');
   await waitIceComplete(pc);
+  if (pending !== p) return;   // 準備中に閉じられた
+  p.key = ufragOf(pc.localDescription.sdp);
   const text = await encodeDesc(pc.localDescription);
   $('offerOut').value = text;
   drawQr($('offerQr'), text);
-  setState('QRコードを参加する人に読み取ってもらってください');
+  $('offerQr').style.visibility = '';
+  hubMsg('参加する人は「QRコードを読み取って参加」を押して、①のQRコードを読み取ってください。');
+  setState('参加する人を待っています');
 }
+
+// インカメラで読み取った文字（ずっと呼ばれる）
+function onHubScan(text) {
+  if (text.split('|')[1] !== 'a') return false;              // 返事のQRコードだけを使う
+  if (!pending || pending.applied || !pending.key) return false;
+  if (tagOf(text) !== pending.key) return false;              // 前の人の返事など、今のQRコードへの返事ではない
+  applyAnswer(text);
+  return false;                                               // 読み取りは続ける
+}
+
+async function applyAnswer(text) {
+  const p = pending;
+  if (!p || p.applied) return;
+  p.applied = true;
+  hubMsg('つないでいます…');
+  try {
+    await p.pc.setRemoteDescription(await decodeDesc(text));
+  } catch (e) {
+    log('返事を読み込めませんでした: ' + e.message);
+    p.applied = false;
+    hubMsg('返事を読み込めませんでした。もう一度カメラに見せてください。');
+    return;
+  }
+  p.timer = setTimeout(() => {
+    if (pending !== p) return;
+    log('つながりませんでした');
+    startOffer().then(() => hubMsg('つながりませんでした。もう一度①のQRコードから読み取ってください。'));
+  }, CONNECT_TIMEOUT_MS);
+}
+$('applyAnswerText').onclick = () => {
+  const text = $('answerIn').value;
+  if (pending && (tagOf(text) === '' || tagOf(text) === pending.key)) applyAnswer(text);
+  else log('今のQRコードへの返事ではありません');
+};
 
 function setupHubChannel(pc, dc) {
   let childId = null;
   dc.onopen = () => {
-    if (pending && pending.dc === dc) pending = null;
-    $('offerArea').hidden = true; $('addBox').hidden = false;
+    if (pending && pending.dc === dc) { clearTimeout(pending.timer); pending = null; }
     setState('つながりました');
     refreshUI();
   };
@@ -479,8 +590,15 @@ function setupHubChannel(pc, dc) {
     if (!m) return;
     if (m.type === 'hello' && !childId) {
       childId = String(m.from);
-      children.set(childId, { pc, dc, name: String(m.name || '?').slice(0, 10) });
+      const name = String(m.name || '?').slice(0, 10);
+      children.set(childId, { pc, dc, name });
       broadcastMembers();
+      showHubJoined();
+      if (hubModalOpen()) {   // 続けて次の人のQRコードを出す
+        startOffer().then(() => {
+          if (children.size < MAX_CHILDREN) hubMsg(name + 'さんがつながりました。次の人は①のQRコードを読み取ってください。');
+        });
+      }
       return;
     }
     if (!childId) return;
@@ -492,6 +610,8 @@ function setupHubChannel(pc, dc) {
     if (childId && children.get(childId) && children.get(childId).dc === dc) {
       children.delete(childId);
       broadcastMembers();
+      showHubJoined();
+      if (hubModalOpen() && !pending) startOffer();   // 満員で止めていたら、また受け付ける
     }
     pc.close();
     refreshUI();
@@ -502,34 +622,34 @@ function setupHubChannel(pc, dc) {
   });
 }
 
-async function applyAnswer(text) {
-  if (!pending) return;
-  try { await pending.pc.setRemoteDescription(await decodeDesc(text)); setState('接続中'); }
-  catch (e) { log('返事を読み込めませんでした: ' + e.message); }
-}
-$('scanAnswer').onclick = async () => {
-  const text = await scanQr();
-  if (!text) return;
-  if (text.split('|')[1] !== 'a') { log('返事ではないQRコードです。相手の返事のQRコードを読み取ってください'); return; }
-  await applyAnswer(text);
-};
-$('applyAnswerText').onclick = () => applyAnswer($('answerIn').value);
-
 /* ----- 子 ----- */
-$('btnJoin').onclick = async () => {
+$('btnJoin').onclick = () => {
   if (!takeName()) return;
   role = 'child';
-  $('roleBox').hidden = true; $('childBox').hidden = false;
+  $('roleBox').hidden = true;
+  joinHub();
+};
+$('btnRescan').onclick = () => joinHub();
+
+// 親のQRコードを読み取って、返事のQRコードを出す
+async function joinHub() {
+  if (up) up.pc.close();
   up = { pc: newPeer(), dc: null };
   up.pc.ondatachannel = e => setupChildChannel(e.channel);
+  $('childBox').hidden = false;
+  $('answerArea').hidden = true;
+  $('childHint').textContent = '親のiPadに出ている①のQRコードに、カメラを向けてください。';
   const text = await scanQr();
   if (text) await makeAnswer(text);
-};
+  else $('childHint').textContent = '「もう一度読み取る」を押して、親のQRコードを読み取ってください。';
+}
 
 function setupChildChannel(dc) {
-  up.dc = dc;
+  const myUp = up;
+  myUp.dc = dc;
   dc.onopen = () => {
     setState('つながりました');
+    $('childBox').hidden = true;
     dc.send(JSON.stringify({ type: 'hello', from: myId, name: myName, to: 'hub' }));
     refreshUI();
   };
@@ -540,7 +660,7 @@ function setupChildChannel(dc) {
   };
   let closed = false;
   const lost = () => {
-    if (closed) return;
+    if (closed || up !== myUp) return;   // 読み取り直して、もう使っていない接続なら何もしない
     closed = true;
     setState('親との接続が切れました');
     addSystem('親との接続が切れました');
@@ -548,29 +668,39 @@ function setupChildChannel(dc) {
     setMembers([]);
     finishWaiting();
     refreshUI();
+    $('childBox').hidden = false;      // もう一度参加できるようにする
+    $('answerArea').hidden = true;
+    $('childHint').textContent = '「もう一度読み取る」を押すと、また参加できます。';
   };
   dc.onclose = lost;
-  up.pc.addEventListener('connectionstatechange', () => {
-    if (['disconnected', 'failed', 'closed'].includes(up.pc.connectionState)) lost();
+  myUp.pc.addEventListener('connectionstatechange', () => {
+    if (['disconnected', 'failed', 'closed'].includes(myUp.pc.connectionState)) lost();
   });
 }
 
 async function makeAnswer(text) {
+  const myUp = up;
   try {
     const desc = await decodeDesc(text);
-    if (desc.type !== 'offer') { log('接続のQRコードではありません'); return; }
-    await up.pc.setRemoteDescription(desc);
-    await up.pc.setLocalDescription(await up.pc.createAnswer());
-    setState('返事を準備中');
-    await waitIceComplete(up.pc);
-    const ans = await encodeDesc(up.pc.localDescription);
+    if (desc.type !== 'offer') { log('接続のQRコードではありません'); $('childHint').textContent = '親の①のQRコードではありません。「もう一度読み取る」を押してください。'; return; }
+    await myUp.pc.setRemoteDescription(desc);
+    await myUp.pc.setLocalDescription(await myUp.pc.createAnswer());
+    $('childHint').textContent = '返事のQRコードを作っています…';
+    await waitIceComplete(myUp.pc);
+    if (up !== myUp) return;
+    const ans = await encodeDesc(myUp.pc.localDescription, ufragOf(desc.sdp));
     $('answerOut').value = ans;
     drawQr($('answerQr'), ans);
+    $('answerArea').hidden = false;
     $('childHint').textContent = '読み取りました。';
-    setState('返事のQRコードを親に読み取ってもらってください');
+    setState('返事のQRコードを親に見せてください');
   } catch (e) { log('接続情報を読み込めませんでした: ' + e.message); }
 }
-$('applyOfferText').onclick = () => makeAnswer($('offerIn').value);
+$('applyOfferText').onclick = () => {
+  if (!up) return;
+  $('stopCam').click();   // カメラでの読み取りはやめる
+  makeAnswer($('offerIn').value);
+};
 $('copyOffer').onclick = () => copyText($('offerOut'));
 $('copyAnswer').onclick = () => copyText($('answerOut'));
 
