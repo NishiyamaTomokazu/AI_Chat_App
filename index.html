@@ -29,6 +29,19 @@
   .lampBox { text-align: center; font-size: .9em; }
   .lamp { width: 56px; height: 56px; border-radius: 50%; margin: 4px auto; border: 2px solid #999; background: #333; }
   #ledMsg { min-height: 1.4em; }
+
+  /* チャット */
+  #chatList { height: 260px; overflow-y: auto; background: #f7f7f7; border-radius: 8px; padding: 8px; }
+  .msg { display: flex; flex-direction: column; margin: 6px 0; }
+  .msg.me { align-items: flex-end; }
+  .msg.other { align-items: flex-start; }
+  .bubble { max-width: 80%; padding: 8px 12px; border-radius: 14px; white-space: pre-wrap; word-break: break-word; }
+  .msg.me .bubble { background: #4caf50; color: #fff; }
+  .msg.other .bubble { background: #fff; border: 1px solid #ddd; }
+  .msg time { font-size: .75em; color: #888; margin: 2px 4px; }
+  .chatInput { display: flex; gap: 6px; margin-top: 8px; }
+  .chatInput input { flex: 1; font-size: 1.05em; padding: 8px; min-width: 0; }
+  .chatInput button { margin: 0; }
 </style>
 </head>
 <body>
@@ -104,6 +117,16 @@
     <div class="lampBox">受け取った色<div class="lamp" id="recvLamp"></div><span id="recvName">-</span></div>
   </div>
   <div class="note" id="ledMsg"></div>
+</section>
+
+<!-- チャット -->
+<section>
+  <h2>4. チャット</h2>
+  <div id="chatList"></div>
+  <form class="chatInput" id="chatForm">
+    <input id="chatText" type="text" maxlength="200" placeholder="メッセージを入力" autocomplete="off" disabled>
+    <button id="chatSend" disabled>送信</button>
+  </form>
 </section>
 
 <details>
@@ -214,6 +237,32 @@ async function receiveColor(m) {
   }
   if (dc && dc.readyState === 'open') dc.send(JSON.stringify({ type: 'ledDone', id: m.id, ok }));
 }
+
+/* ---------- チャット ---------- */
+const CHAT_MAX = 200;   // 1回に送れる文字数
+function setChatEnabled(on) { $('chatText').disabled = !on; $('chatSend').disabled = !on; }
+function addChat(who, text, t) {
+  const div = document.createElement('div');
+  div.className = 'msg ' + who;
+  const b = document.createElement('div');
+  b.className = 'bubble';
+  b.textContent = text;   // 文字として表示する（HTMLとしては扱わない）
+  const tm = document.createElement('time');
+  tm.textContent = (who === 'me' ? '自分 ' : '相手 ') + new Date(t || Date.now()).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' });
+  div.append(b, tm);
+  $('chatList').appendChild(div);
+  $('chatList').scrollTop = $('chatList').scrollHeight;
+}
+$('chatForm').onsubmit = e => {
+  e.preventDefault();
+  const text = $('chatText').value.trim().slice(0, CHAT_MAX);
+  if (!text || !dc || dc.readyState !== 'open') return;
+  const t = Date.now();
+  dc.send(JSON.stringify({ type: 'chat', text, t }));
+  addChat('me', text, t);
+  $('chatText').value = '';
+  $('chatText').focus();
+};
 
 /* ---------- 接続情報を短くする／元に戻す ---------- */
 // 短い形: W2|o か a|ufrag|pwd|指紋(base64)|setup|候補1,候補2...（候補は「IP ポート」）
@@ -378,17 +427,19 @@ function waitIceComplete(timeoutMs = 4000) {
 }
 function setupChannel(ch) {
   dc = ch;
-  dc.onopen = () => { setState('つながりました'); setLedButtons(!waitingId); };
+  dc.onopen = () => { setState('つながりました'); setLedButtons(!waitingId); setChatEnabled(true); };
   dc.onclose = () => {
     setState('切れました');
     if (waitingId) finishWaiting('相手との接続が切れました');
     setLedButtons(false);
+    setChatEnabled(false);
   };
   dc.onmessage = e => {
     log('受信: ' + e.data);
     let m;
     try { m = JSON.parse(e.data); } catch (err) { return; } // 形式が違うデータは表示だけ
     if (m.type === 'led') receiveColor(m);
+    else if (m.type === 'chat' && typeof m.text === 'string') addChat('other', m.text.slice(0, CHAT_MAX), m.t);
     else if (m.type === 'ledDone' && m.id === waitingId) {
       finishWaiting(m.ok ? '相手のLEDに送りました' : '相手がマイコンにつながっていません');
     }
