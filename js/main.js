@@ -1,4 +1,5 @@
 // AI_Chat_App のプログラム（ES モジュール）
+<<<<<<< HEAD
 // QRコードでつなぎ（WebRTC）、LED の色とチャットを送り合う。
 // 受け取った LED の色は comm でマイコン（AI-1）に送る。
 //
@@ -11,10 +12,15 @@
 //   {type:'chat', text, t}                  チャット（to は 'all'）
 //   {type:'led', value, msgId}              LED の色（to は 'all' か 1人）
 //   {type:'ledDone', msgId, ok}             LED をマイコンに送り終わった返事（to は LED を送った人）
+=======
+// QRコードで相手とつなぎ（WebRTC）、LED の色とチャットを送り合う。
+// 受け取った LED の色は comm でマイコン（AI-1）に送る。
+>>>>>>> d68de042607ae8e28cdf867176690cb6df26095d
 
 import { comm } from './comm/comm.js';
 
 const $ = id => document.getElementById(id);
+<<<<<<< HEAD
 
 const MAX_CHILDREN = 5;        // 親がつなげる人数（4人くらいでの利用を想定）
 const CHAT_MAX = 200;          // チャット1回の文字数
@@ -30,11 +36,15 @@ const children = new Map();    // 子のID → {pc, dc, name}
 let pending = null;            // いまつないでいる途中の {pc, dc}
 // 子が使う
 let up = null;                 // 親との {pc, dc}
+=======
+let pc = null, dc = null;
+>>>>>>> d68de042607ae8e28cdf867176690cb6df26095d
 
 function log(msg) {
   $('log').textContent = new Date().toLocaleTimeString() + ' ' + msg + '\n' + $('log').textContent;
 }
 function setState(s) { $('state').textContent = s; log('状態: ' + s); }
+<<<<<<< HEAD
 const isOpen = dc => dc && dc.readyState === 'open';
 
 /* ---------- ニックネーム ---------- */
@@ -48,6 +58,8 @@ function takeName() {
   try { localStorage.setItem('nickname', n); } catch (e) { /* 覚えられなくても続ける */ }
   return true;
 }
+=======
+>>>>>>> d68de042607ae8e28cdf867176690cb6df26095d
 
 /* ---------- マイコン（comm: iPad は FSK、Windows・ChromeOS は HID） ---------- */
 function showMcuState() {
@@ -70,6 +82,7 @@ $('btnMcu').onclick = async () => {
   showMcuState();
 };
 
+<<<<<<< HEAD
 /* ---------- 送る・中継する ---------- */
 function isConnected() {
   if (role === 'child') return isOpen(up && up.dc);
@@ -151,6 +164,8 @@ function refreshUI() {
   }
 }
 
+=======
+>>>>>>> d68de042607ae8e28cdf867176690cb6df26095d
 /* ---------- LED ---------- */
 // 送る数字（赤1 + 緑2 + 青4 の足し算、消灯は 0）
 const COLORS = [
@@ -165,7 +180,12 @@ const COLORS = [
 ];
 const colorOf = v => COLORS.find(c => c.value === v);
 
+<<<<<<< HEAD
 let waiting = null;   // 返事を待っている LED: {msgId, left: Map(ID→名前), results: [], timer}
+=======
+const ACK_TIMEOUT_MS = 5000;   // 相手から返事が来ないときに、ボタンを戻すまでの時間
+let waitingId = null, waitTimer = null;
+>>>>>>> d68de042607ae8e28cdf867176690cb6df26095d
 
 COLORS.forEach(c => {
   const b = document.createElement('button');
@@ -179,6 +199,7 @@ COLORS.forEach(c => {
 function setLedButtons(enabled) {
   document.querySelectorAll('.ledBtn').forEach(b => b.disabled = !enabled);
 }
+<<<<<<< HEAD
 function showLamp(lampId, nameId, c, label) {
   $(lampId).style.background = c.css;
   $(nameId).textContent = c.name + '（' + c.value + '）' + label;
@@ -220,6 +241,37 @@ async function receiveColor(m) {
   const c = colorOf(m.value);
   if (!c) return;
   showLamp('recvLamp', 'recvName', c, ' ← ' + m.name);
+=======
+function showLamp(lampId, nameId, c) {
+  $(lampId).style.background = c.css;
+  $(nameId).textContent = c.name + '（' + c.value + '）';
+}
+
+// 押した側: 相手に数字を送り、返事が来るまでボタンを押せなくする
+function sendColor(c) {
+  if (!dc || dc.readyState !== 'open' || waitingId) return;
+  waitingId = Date.now();
+  setLedButtons(false);
+  showLamp('sentLamp', 'sentName', c);
+  $('ledMsg').textContent = c.name + 'を送っています…';
+  const msg = JSON.stringify({ type: 'led', value: c.value, id: waitingId });
+  dc.send(msg);
+  log('送信: ' + msg);
+  waitTimer = setTimeout(() => finishWaiting('相手から返事がありませんでした'), ACK_TIMEOUT_MS);
+}
+function finishWaiting(text) {
+  clearTimeout(waitTimer);
+  waitingId = null;
+  $('ledMsg').textContent = text;
+  setLedButtons(dc && dc.readyState === 'open');
+}
+
+// 受け取った側: マイコンに [248, 240, 数字] を送り、終わったら返事をする
+async function receiveColor(m) {
+  const c = colorOf(m.value);
+  if (!c) return;
+  showLamp('recvLamp', 'recvName', c);
+>>>>>>> d68de042607ae8e28cdf867176690cb6df26095d
   let ok = false;
   if (comm.connected) {
     ok = (await comm.sendLed(c.value)) !== false;
@@ -227,6 +279,7 @@ async function receiveColor(m) {
   } else {
     log('マイコンにつながっていないので送れませんでした');
   }
+<<<<<<< HEAD
   post({ type: 'ledDone', to: m.from, msgId: m.msgId, ok });
 }
 
@@ -261,6 +314,32 @@ $('chatForm').onsubmit = e => {
   if (!text || !isConnected()) return;
   const t = Date.now();
   post({ type: 'chat', to: 'all', text, t });
+=======
+  if (dc && dc.readyState === 'open') dc.send(JSON.stringify({ type: 'ledDone', id: m.id, ok }));
+}
+
+/* ---------- チャット ---------- */
+const CHAT_MAX = 200;   // 1回に送れる文字数
+function setChatEnabled(on) { $('chatText').disabled = !on; $('chatSend').disabled = !on; }
+function addChat(who, text, t) {
+  const div = document.createElement('div');
+  div.className = 'msg ' + who;
+  const b = document.createElement('div');
+  b.className = 'bubble';
+  b.textContent = text;   // 文字として表示する（HTMLとしては扱わない）
+  const tm = document.createElement('time');
+  tm.textContent = (who === 'me' ? '自分 ' : '相手 ') + new Date(t || Date.now()).toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' });
+  div.append(b, tm);
+  $('chatList').appendChild(div);
+  $('chatList').scrollTop = $('chatList').scrollHeight;
+}
+$('chatForm').onsubmit = e => {
+  e.preventDefault();
+  const text = $('chatText').value.trim().slice(0, CHAT_MAX);
+  if (!text || !dc || dc.readyState !== 'open') return;
+  const t = Date.now();
+  dc.send(JSON.stringify({ type: 'chat', text, t }));
+>>>>>>> d68de042607ae8e28cdf867176690cb6df26095d
   addChat('me', text, t);
   $('chatText').value = '';
   $('chatText').focus();
@@ -411,15 +490,24 @@ $('stopCam').onclick = () => {
 
 /* ---------- WebRTC ---------- */
 function newPeer() {
+<<<<<<< HEAD
   const pc = new RTCPeerConnection({ iceServers: [] }); // 外部サーバーなし
+=======
+  pc = new RTCPeerConnection({ iceServers: [] }); // 外部サーバーなし
+>>>>>>> d68de042607ae8e28cdf867176690cb6df26095d
   pc.onicecandidate = e => { if (e.candidate && e.candidate.candidate) log('接続候補: ' + e.candidate.candidate); };
   pc.oniceconnectionstatechange = () => log('ICE: ' + pc.iceConnectionState);
   pc.onconnectionstatechange = () => {
     if (pc.connectionState === 'failed') setState('つながりませんでした（端末同士の通信が止められている可能性）');
   };
+<<<<<<< HEAD
   return pc;
 }
 function waitIceComplete(pc, timeoutMs = 4000) {
+=======
+}
+function waitIceComplete(timeoutMs = 4000) {
+>>>>>>> d68de042607ae8e28cdf867176690cb6df26095d
   return new Promise(resolve => {
     if (pc.iceGatheringState === 'complete') return resolve();
     const timer = setTimeout(resolve, timeoutMs);
@@ -428,14 +516,37 @@ function waitIceComplete(pc, timeoutMs = 4000) {
     });
   });
 }
+<<<<<<< HEAD
 function parse(text) {
   try { return JSON.parse(text); } catch (e) { return null; }
+=======
+function setupChannel(ch) {
+  dc = ch;
+  dc.onopen = () => { setState('つながりました'); setLedButtons(!waitingId); setChatEnabled(true); };
+  dc.onclose = () => {
+    setState('切れました');
+    if (waitingId) finishWaiting('相手との接続が切れました');
+    setLedButtons(false);
+    setChatEnabled(false);
+  };
+  dc.onmessage = e => {
+    log('受信: ' + e.data);
+    let m;
+    try { m = JSON.parse(e.data); } catch (err) { return; } // 形式が違うデータは表示だけ
+    if (m.type === 'led') receiveColor(m);
+    else if (m.type === 'chat' && typeof m.text === 'string') addChat('other', m.text.slice(0, CHAT_MAX), m.t);
+    else if (m.type === 'ledDone' && m.id === waitingId) {
+      finishWaiting(m.ok ? '相手のLEDに送りました' : '相手がマイコンにつながっていません');
+    }
+  };
+>>>>>>> d68de042607ae8e28cdf867176690cb6df26095d
 }
 async function copyText(ta) {
   try { await navigator.clipboard.writeText(ta.value); log('コピーしました'); }
   catch (e) { ta.select(); document.execCommand('copy'); log('コピーしました（選択）'); }
 }
 
+<<<<<<< HEAD
 /* ----- 親 ----- */
 $('btnConnect').onclick = async () => {
   if (!takeName()) return;
@@ -505,6 +616,23 @@ function setupHubChannel(pc, dc) {
 async function applyAnswer(text) {
   if (!pending) return;
   try { await pending.pc.setRemoteDescription(await decodeDesc(text)); setState('接続中'); }
+=======
+// 親: 接続ボタン → QRコードを表示
+$('btnConnect').onclick = async () => {
+  $('roleBox').hidden = true; $('parentBox').hidden = false;
+  newPeer();
+  setupChannel(pc.createDataChannel('iot'));
+  await pc.setLocalDescription(await pc.createOffer());
+  setState('接続情報を準備中');
+  await waitIceComplete();
+  const text = await encodeDesc(pc.localDescription);
+  $('offerOut').value = text;
+  drawQr($('offerQr'), text);
+  setState('QRコードを相手に読み取ってもらってください');
+};
+async function applyAnswer(text) {
+  try { await pc.setRemoteDescription(await decodeDesc(text)); setState('接続中'); }
+>>>>>>> d68de042607ae8e28cdf867176690cb6df26095d
   catch (e) { log('返事を読み込めませんでした: ' + e.message); }
 }
 $('scanAnswer').onclick = async () => {
@@ -515,6 +643,7 @@ $('scanAnswer').onclick = async () => {
 };
 $('applyAnswerText').onclick = () => applyAnswer($('answerIn').value);
 
+<<<<<<< HEAD
 /* ----- 子 ----- */
 $('btnJoin').onclick = async () => {
   if (!takeName()) return;
@@ -555,10 +684,14 @@ function setupChildChannel(dc) {
   });
 }
 
+=======
+// 子: QRコードを読み取って参加 → 返事のQRコードを表示
+>>>>>>> d68de042607ae8e28cdf867176690cb6df26095d
 async function makeAnswer(text) {
   try {
     const desc = await decodeDesc(text);
     if (desc.type !== 'offer') { log('接続のQRコードではありません'); return; }
+<<<<<<< HEAD
     await up.pc.setRemoteDescription(desc);
     await up.pc.setLocalDescription(await up.pc.createAnswer());
     setState('返事を準備中');
@@ -580,3 +713,26 @@ window.addEventListener('pagehide', () => {
   for (const c of children.values()) c.pc.close();
   if (pending) pending.pc.close();
 });
+=======
+    await pc.setRemoteDescription(desc);
+    await pc.setLocalDescription(await pc.createAnswer());
+    setState('返事を準備中');
+    await waitIceComplete();
+    const ans = await encodeDesc(pc.localDescription);
+    $('answerOut').value = ans;
+    drawQr($('answerQr'), ans);
+    $('childHint').textContent = '読み取りました。';
+    setState('返事のQRコードを相手に読み取ってもらってください');
+  } catch (e) { log('接続情報を読み込めませんでした: ' + e.message); }
+}
+$('btnJoin').onclick = async () => {
+  $('roleBox').hidden = true; $('childBox').hidden = false;
+  newPeer();
+  pc.ondatachannel = e => setupChannel(e.channel);
+  const text = await scanQr();
+  if (text) await makeAnswer(text);
+};
+$('applyOfferText').onclick = () => makeAnswer($('offerIn').value);
+$('copyOffer').onclick = () => copyText($('offerOut'));
+$('copyAnswer').onclick = () => copyText($('answerOut'));
+>>>>>>> d68de042607ae8e28cdf867176690cb6df26095d

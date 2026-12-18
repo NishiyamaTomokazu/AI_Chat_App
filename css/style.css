@@ -36,6 +36,7 @@ pre { background: #f4f4f4; padding: 8px; font-size: 12px; max-height: 240px; ove
 .chatInput { display: flex; gap: 6px; margin-top: 8px; }
 .chatInput input { flex: 1; font-size: 1.05em; padding: 8px; min-width: 0; }
 .chatInput button { margin: 0; }
+<<<<<<< HEAD
 
 /* ニックネーム・メンバー・送り先 */
 #nickname { font-size: 1.05em; padding: 8px; width: 12em; }
@@ -44,3 +45,5 @@ pre { background: #f4f4f4; padding: 8px; font-size: 12px; max-height: 240px; ove
 .msg .name { font-size: .8em; color: #555; margin: 0 4px 2px; }
 .msg.system { align-items: center; }
 .msg.system .bubble { background: none; color: #888; font-size: .85em; padding: 2px; }
+=======
+>>>>>>> d68de042607ae8e28cdf867176690cb6df26095d
