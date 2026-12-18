@@ -10,7 +10,8 @@
 //   {type:'members', list:[{id,name,hub}]}  親 → 子: メンバーが変わったとき
 //   {type:'chat', text, t}                  チャット（to は 'all'）
 //   {type:'led', value, msgId}              LED の色（to は 'all' か 1人）
-//   {type:'ledDone', msgId, ok}             LED をマイコンに送り終わった返事（to は LED を送った人）
+//   {type:'output', value, msgId}           センサボードの OUTPUT（50〜53。to は 'all' か 1人）
+//   {type:'ledDone', msgId, ok}             LED・センサボードをマイコンに送り終わった返事（to は送った人）
 
 import { comm } from './comm/comm.js';
 
@@ -103,7 +104,8 @@ function handle(m) {
   if (m.type === 'members' && role === 'child') setMembers(m.list);
   else if (m.type === 'chat' && typeof m.text === 'string') addChat('other', m.text.slice(0, CHAT_MAX), m.t, m.name);
   else if (m.type === 'led') receiveColor(m);
-  else if (m.type === 'ledDone') onLedDone(m);
+  else if (m.type === 'output') receiveOutput(m);
+  else if (m.type === 'ledDone') onDone(m);
 }
 
 /* ---------- メンバー ---------- */
@@ -118,17 +120,21 @@ function setMembers(list) {
   $('memberList').textContent = list.length
     ? list.map(m => m.name + (m.hub ? '（親）' : '') + (m.id === myId ? '［自分］' : '')).join('、')
     : '-';
+  fillTargets($('ledTo'));
+  fillTargets($('outTo'));
+  refreshUI();
+}
 
-  // 送り先の選択肢（自分以外）
-  const sel = $('ledTo'), keep = sel.value;
+// 送り先の選択肢（全員 ＋ 自分以外の各メンバー）
+function fillTargets(sel) {
+  const keep = sel.value;
   sel.innerHTML = '<option value="all">全員</option>';
-  list.filter(m => m.id !== myId).forEach(m => {
+  members.filter(m => m.id !== myId).forEach(m => {
     const o = document.createElement('option');
     o.value = m.id; o.textContent = m.name;
     sel.appendChild(o);
   });
   sel.value = [...sel.options].some(o => o.value === keep) ? keep : 'all';
-  refreshUI();
 }
 
 // 親: いまのメンバーを全員に知らせる
@@ -142,13 +148,69 @@ function broadcastMembers() {
 
 function refreshUI() {
   const on = isConnected();
-  setLedButtons(on && !waiting);
+  setButtons('.ledBtn', on && !waiting);
+  setButtons('.outBtn', on && !waiting);
   setChatEnabled(on);
   if (role === 'hub') {
     const full = children.size >= MAX_CHILDREN;
     $('btnAdd').disabled = full;
     $('addNote').textContent = full ? 'これ以上はつなげません' : children.size + '人とつながっています';
   }
+}
+function setButtons(selector, enabled) {
+  document.querySelectorAll(selector).forEach(b => b.disabled = !enabled);
+}
+
+/* ---------- LED・センサボード共通: 送る・返事を待つ ---------- */
+// どちらも、受け取った人が自分のマイコンに [248, 240, 数字] を送る。
+// 送り先の全員から返事（ledDone）が来るまで、LED とセンサボードのボタンを両方とも押せなくする。
+let waiting = null;   // {msgId, left: Map(ID→名前), results: [], okText, msgEl, timer}
+
+// 送る。送れたら true
+function sendCommand(type, value, selId, msgEl, label, okText) {
+  if (waiting || !isConnected()) return false;
+  const to = $(selId).value;
+  const others = members.filter(m => m.id !== myId);
+  const targets = to === 'all' ? others : others.filter(m => m.id === to);
+  if (!targets.length) { msgEl.textContent = '送る相手がいません'; return false; }
+
+  const msgId = myId + '-' + Date.now();
+  waiting = { msgId, left: new Map(targets.map(m => [m.id, m.name])), results: [], okText, msgEl };
+  refreshUI();
+  msgEl.textContent = label + 'を送っています…';
+  post({ type, to, value, msgId });
+  waiting.timer = setTimeout(finishWaiting, ACK_TIMEOUT_MS);
+  return true;
+}
+const targetLabel = selId => {
+  const sel = $(selId);
+  return sel.value === 'all' ? ' → 全員' : ' → ' + sel.options[sel.selectedIndex].text;
+};
+function onDone(m) {
+  if (!waiting || m.msgId !== waiting.msgId || !waiting.left.has(m.from)) return;
+  waiting.left.delete(m.from);
+  waiting.results.push(m.name + ': ' + (m.ok ? waiting.okText : 'マイコン未接続'));
+  if (waiting.left.size === 0) finishWaiting();
+}
+function finishWaiting() {
+  if (!waiting) return;
+  clearTimeout(waiting.timer);
+  const lines = waiting.results.concat([...waiting.left.values()].map(n => n + ': 返事なし'));
+  waiting.msgEl.textContent = lines.join(' ／ ');
+  waiting = null;
+  refreshUI();
+}
+
+// 受け取る側: マイコンに [248, 240, 数字] を送り、終わったら返事をする
+async function sendToMcuAndReply(m) {
+  let ok = false;
+  if (comm.connected) {
+    ok = (await comm.sendLed(m.value)) !== false;
+    log('マイコンへ送信: [248, 240, ' + m.value + ']');
+  } else {
+    log('マイコンにつながっていないので送れませんでした');
+  }
+  post({ type: 'ledDone', to: m.from, msgId: m.msgId, ok });
 }
 
 /* ---------- LED ---------- */
@@ -165,8 +227,6 @@ const COLORS = [
 ];
 const colorOf = v => COLORS.find(c => c.value === v);
 
-let waiting = null;   // 返事を待っている LED: {msgId, left: Map(ID→名前), results: [], timer}
-
 COLORS.forEach(c => {
   const b = document.createElement('button');
   b.className = 'ledBtn' + (c.light ? ' light' : '');
@@ -176,58 +236,56 @@ COLORS.forEach(c => {
   b.onclick = () => sendColor(c);
   $('ledGrid').appendChild(b);
 });
-function setLedButtons(enabled) {
-  document.querySelectorAll('.ledBtn').forEach(b => b.disabled = !enabled);
-}
 function showLamp(lampId, nameId, c, label) {
   $(lampId).style.background = c.css;
   $(nameId).textContent = c.name + '（' + c.value + '）' + label;
 }
-
-// 送る側: 送り先の全員から返事が来るまで、ボタンを押せなくする
 function sendColor(c) {
-  if (waiting || !isConnected()) return;
-  const to = $('ledTo').value;
-  const others = members.filter(m => m.id !== myId);
-  const targets = to === 'all' ? others : others.filter(m => m.id === to);
-  if (!targets.length) { $('ledMsg').textContent = '送る相手がいません'; return; }
-
-  const msgId = myId + '-' + Date.now();
-  waiting = { msgId, left: new Map(targets.map(m => [m.id, m.name])), results: [] };
-  setLedButtons(false);
-  showLamp('sentLamp', 'sentName', c, to === 'all' ? ' → 全員' : ' → ' + targets[0].name);
-  $('ledMsg').textContent = c.name + 'を送っています…';
-  post({ type: 'led', to, value: c.value, msgId });
-  waiting.timer = setTimeout(finishWaiting, ACK_TIMEOUT_MS);
+  const label = targetLabel('ledTo');
+  if (sendCommand('led', c.value, 'ledTo', $('ledMsg'), c.name, '光りました')) showLamp('sentLamp', 'sentName', c, label);
 }
-function onLedDone(m) {
-  if (!waiting || m.msgId !== waiting.msgId || !waiting.left.has(m.from)) return;
-  waiting.left.delete(m.from);
-  waiting.results.push(m.name + ': ' + (m.ok ? '光りました' : 'マイコン未接続'));
-  if (waiting.left.size === 0) finishWaiting();
-}
-function finishWaiting() {
-  if (!waiting) return;
-  clearTimeout(waiting.timer);
-  const lines = waiting.results.concat([...waiting.left.values()].map(n => n + ': 返事なし'));
-  $('ledMsg').textContent = lines.join(' ／ ');
-  waiting = null;
-  refreshUI();
-}
-
-// 受け取る側: マイコンに [248, 240, 数字] を送り、終わったら返事をする
-async function receiveColor(m) {
+function receiveColor(m) {
   const c = colorOf(m.value);
   if (!c) return;
   showLamp('recvLamp', 'recvName', c, ' ← ' + m.name);
-  let ok = false;
-  if (comm.connected) {
-    ok = (await comm.sendLed(c.value)) !== false;
-    log('マイコンへ送信: [248, 240, ' + c.value + ']');
-  } else {
-    log('マイコンにつながっていないので送れませんでした');
+  sendToMcuAndReply(m);
+}
+
+/* ---------- センサボード ---------- */
+const OUTPUTS = [
+  { name: 'OUTPUT1オン',  value: 50, port: 1, on: true },
+  { name: 'OUTPUT2オン',  value: 51, port: 2, on: true },
+  { name: 'OUTPUT1オフ', value: 52, port: 1, on: false },
+  { name: 'OUTPUT2オフ', value: 53, port: 2, on: false },
+];
+const outputOf = v => OUTPUTS.find(o => o.value === v);
+const recvOut = { 1: null, 2: null };   // 受け取ったいまの状態（true=オン / false=オフ / null=まだ）
+
+OUTPUTS.forEach(o => {
+  const b = document.createElement('button');
+  b.className = 'outBtn ' + (o.on ? 'on' : 'off');
+  b.textContent = o.name;
+  b.disabled = true;
+  b.onclick = () => sendOutput(o);
+  $('outGrid').appendChild(b);
+});
+function sendOutput(o) {
+  const label = targetLabel('outTo');
+  if (sendCommand('output', o.value, 'outTo', $('outMsg'), o.name, '送りました')) {
+    $('outSent').textContent = o.name + '（' + o.value + '）' + label;
   }
-  post({ type: 'ledDone', to: m.from, msgId: m.msgId, ok });
+}
+function receiveOutput(m) {
+  const o = outputOf(m.value);
+  if (!o) return;
+  recvOut[o.port] = o.on;
+  [1, 2].forEach(p => {
+    const el = $('outState' + p);
+    el.textContent = recvOut[p] === null ? '-' : recvOut[p] ? 'オン' : 'オフ';
+    el.className = 'outState' + (recvOut[p] ? ' on' : '');
+  });
+  $('outFrom').textContent = o.name + ' ← ' + m.name;
+  sendToMcuAndReply(m);
 }
 
 /* ---------- チャット ---------- */

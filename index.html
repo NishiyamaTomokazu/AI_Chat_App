@@ -82,9 +82,20 @@
   <div class="note" id="ledMsg"></div>
 </section>
 
+<!-- センサボード -->
+<section>
+  <h2>5. センサボードをオン/オフする</h2>
+  <label>送り先: <select id="outTo"><option value="all">全員</option></select></label>
+  <div class="outGrid" id="outGrid"></div>
+  <div>最後に送った: <span id="outSent">-</span></div>
+  <div>受け取った状態: OUTPUT1 <span class="outState" id="outState1">-</span>　OUTPUT2 <span class="outState" id="outState2">-</span>
+    <span class="note" id="outFrom"></span></div>
+  <div class="note" id="outMsg"></div>
+</section>
+
 <!-- チャット -->
 <section>
-  <h2>5. チャット（全員）</h2>
+  <h2>6. チャット（全員）</h2>
   <div id="chatList"></div>
   <form class="chatInput" id="chatForm">
     <input id="chatText" type="text" maxlength="200" placeholder="メッセージを入力" autocomplete="off" disabled>

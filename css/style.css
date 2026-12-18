@@ -59,3 +59,13 @@ button.primary { display: block; margin: 12px auto 0; background: #1565c0; color
 body.modalOpen { overflow: hidden; }
 video.mirror { transform: scaleX(-1); }
 canvas.qr.big { width: min(90vw, 420px); }
+
+/* センサボード */
+.outGrid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin: 8px 0; }
+.outBtn { margin: 0; padding: 14px 4px; font-weight: bold; border-radius: 10px; border: 2px solid rgba(0,0,0,.2); }
+.outBtn.on { background: #ff9800; color: #fff; }
+.outBtn.off { background: #eceff1; color: #333; }
+.outBtn:disabled { opacity: .35; }
+.outState { display: inline-block; min-width: 3em; text-align: center; font-weight: bold; padding: 2px 8px; border-radius: 6px; background: #eceff1; }
+.outState.on { background: #ff9800; color: #fff; }
+#outMsg { min-height: 1.4em; }
